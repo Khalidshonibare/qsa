@@ -11,7 +11,7 @@ use argon2::{Argon2, PasswordHasher};
 #[derive(Parser, Debug)]
 #[command(name = "qsa", version = "0.1.0", about = "Quantum State Algorithm Suite")]
 struct Cli {
-    #[arg(subcommand)]
+    #[command(subcommand)]
     command: Commands,
 }
 
