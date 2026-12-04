@@ -1,4 +1,4 @@
-name: QSA Rust Build & Test
+name: Build QSA
 
 on:
   push:
@@ -7,13 +7,19 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-    - name: Build QSA Engine
-      run: cargo build --verbose
-    - name: Run QSA Engine
-      run: cargo run --release
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build Release Binary
+        run: cargo build --release
+      - name: Run Tests
+        run: cargo test
+      - name: Upload Compiled QSA Binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: qsa-linux-x86_64
+          path: target/release/qsa
+
