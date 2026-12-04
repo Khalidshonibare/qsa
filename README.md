@@ -9,21 +9,38 @@
 ---
 
 ## Overview
-Legacy **RSA** encryption relies on factoring large prime numbers—making it slow at scale and completely vulnerable to quantum computers running Shor’s algorithm. 
+Legacy **RSA** encryption relies on factoring large prime numbers—making it slow at scale and completely vulnerable to quantum computers running Shor’s algorithm.
 
-**QSA** solves this using a **Defense-in-Depth Dual-Layer Architecture**:
-1. **Layer 1 — Quantum Physics (`QuantumChannel`):** Uses BB84 photon polarization and the **No-Cloning Theorem** to detect eavesdroppers in transit (aborting automatically if Quantum Bit Error Rate exceeds 11%), featuring a hardware-agnostic Rust `trait` for physical QKD/QRNG integration alongside a built-in simulator.
-2. **Layer 2 — Post-Quantum Lattice Math (`ML-KEM-1024` + `ML-DSA`):** Combines NIST-standard lattice cryptography with `BLAKE3` key derivation, `ChaCha20-Poly1305` authenticated encryption, and `zeroize` RAM wiping.
+**QSA** proposes a **Defense-in-Depth Dual-Layer Architecture** combining post-quantum lattice cryptography with a planned quantum-channel integration. The quantum-channel / BB84 component is a roadmap concept, not implemented or provided by this CLI. The implemented prototype key generation creates ML-KEM-1024 and ML-DSA-65 key pairs.
+
+---
+
+## Key generation (prototype)
+
+The `keygen` command writes four raw binary key files into a **new** output directory:
+
+```text
+qsa keygen [--out-dir qsa-keys]
+```
+
+Files created:
+
+- `mlkem1024-public.bin` and `mlkem1024-secret.bin`
+- `mldsa65-public.bin` and `mldsa65-secret.bin`
+
+The secret key files are **not password-encrypted**. On Unix-like systems, QSA requests directory permissions `0700` and secret-file permissions `0600`; still, store and back up the directory securely. Do not upload or commit secret keys. This command refuses to use an output directory that already exists.
+
+The `lock` and `unlock` commands are not implemented. This prototype has not had an independent security audit and should not be relied on to protect important data.
 
 ---
 
 ## Roadmap
-- [x] **v0.1 Core Engine:** Hybrid key derivation (`ML-KEM-1024` + BB84 simulator) & RAM wiping
-- [ ] **v0.2 CLI & File Vault:** Cross-platform `clap` CLI (`qsa keygen`, `qsa lock`, `qsa unlock`) & `.qsa` binary format
-- [ ] **v0.3 Benchmarks & Security Challenge:** Public speed benchmarks vs. RSA-4096 & open "Break QSA" audit
-- [ ] **v1.0 Autonomous Node SDK:** Lightweight FFI bindings for real-time robotics and swarm telemetry
+- [x] CLI scaffold and initial key-generation implementation
+- [ ] Password-protected key storage and key import/export format
+- [ ] Design, implement, and independently review the `.qsa` file format and encryption workflow
+- [ ] Hardware QKD integration (future work; not currently implemented)
 
 ---
 
 ## Contributing
-We are actively looking for **Rust systems engineers** and **cryptography researchers** (in Lagos and globally) to collaborate on v0.2. Read `WHITEPAPER.md` and open an Issue or Pull Request to join the core team.
+We welcome Rust systems engineers and cryptography researchers to review the code and open issues or pull requests.
