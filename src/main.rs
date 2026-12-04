@@ -65,15 +65,16 @@ fn main() -> ExitCode {
 
 fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
     let password = prompt_new_password()?;
-
-    // Create a new directory only. Existing output is never overwritten.
     fs::create_dir(out_dir)?;
     key_store::set_private_directory_permissions(out_dir)?;
 
     let (kem_public, kem_secret) = mlkem1024::keypair();
     let (sign_public, sign_secret) = mldsa65::keypair();
-    let encrypted_kem_secret = key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), &password)?;
-    let encrypted_sign_secret = key_store::encrypt_secret(sign::SecretKey::as_bytes(&sign_secret), &password)?;
+
+    let encrypted_kem_secret =
+        key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), password.as_bytes())?;
+    let encrypted_sign_secret =
+        key_store::encrypt_secret(sign::SecretKey::as_bytes(&sign_secret), password.as_bytes())?;
 
     key_store::write_key(
         &out_dir.join("mlkem1024-public.bin"),
@@ -121,8 +122,6 @@ mod tests {
 
     #[test]
     fn password_prompt_is_not_run_in_automated_tests() {
-        // Password prompting is intentionally covered through key_store's
-        // deterministic encryption/decryption tests instead of terminal input.
         let _prompt_function = prompt_new_password;
     }
 }

@@ -3,7 +3,6 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use rand::rngs::OsRng;
 use rand::RngCore;
-use std::error::Error;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -17,11 +16,42 @@ const KEY_LEN: usize = 32;
 const HEADER_LEN: usize = 4 + 1 + SALT_LEN + NONCE_LEN;
 const MIN_PASSWORD_BYTES: usize = 12;
 
+#[derive(Debug)]
+pub struct KeyStoreError(String);
+
+impl std::fmt::Display for KeyStoreError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for KeyStoreError {}
+
+impl From<argon2::Error> for KeyStoreError {
+    fn from(error: argon2::Error) -> Self {
+        Self(format!("Argon2 key derivation failed: {error}"))
+    }
+}
+
+impl From<chacha20poly1305::Error> for KeyStoreError {
+    fn from(error: chacha20poly1305::Error) -> Self {
+        Self(format!("ChaCha20-Poly1305 operation failed: {error}"))
+    }
+}
+
+impl From<crypto_common::InvalidLength> for KeyStoreError {
+    fn from(error: crypto_common::InvalidLength) -> Self {
+        Self(format!("invalid key length: {error}"))
+    }
+}
+
 /// Encrypt a secret key using Argon2id and ChaCha20-Poly1305.
 /// The format is QSAK | version | salt | nonce | ciphertext+tag.
-pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
     if password.len() < MIN_PASSWORD_BYTES {
-        return Err(format!("password must be at least {MIN_PASSWORD_BYTES} bytes long").into());
+        return Err(KeyStoreError(format!(
+            "password must be at least {MIN_PASSWORD_BYTES} bytes long"
+        )));
     }
 
     let mut salt = [0u8; SALT_LEN];
@@ -52,12 +82,17 @@ pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, Box<dyn
 }
 
 /// Decrypt and authenticate an encrypted secret-key file.
-pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u8>>, Box<dyn Error>> {
+pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyStoreError> {
     if password.len() < MIN_PASSWORD_BYTES {
-        return Err("password is too short".into());
+        return Err(KeyStoreError("password is too short".into()));
     }
-    if encoded.len() < HEADER_LEN + 16 || &encoded[..4] != MAGIC || encoded[4] != VERSION {
-        return Err("invalid or unsupported encrypted key file".into());
+    if encoded.len() < HEADER_LEN + 16
+        || &encoded[..4] != MAGIC
+        || encoded[4] != VERSION
+    {
+        return Err(KeyStoreError(
+            "invalid or unsupported encrypted key file".into(),
+        ));
     }
 
     let salt = &encoded[5..5 + SALT_LEN];
