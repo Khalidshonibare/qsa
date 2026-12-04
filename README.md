@@ -22,14 +22,14 @@ Secret-key containers use a versioned QSAK format with Argon2id and ChaCha20-Pol
 qsa key-check [--key-dir qsa-keys]
 ```
 
-`key-check` asks for the passphrase without echo, decrypts both secret-key containers into zeroizing memory, and checks that public and secret material parses as ML-KEM-1024 and ML-DSA-65 keys. It does not prove that the public and secret keys form matching pairs. The decrypted key bytes are not written to disk.
+`key-check` asks for the passphrase without echo, decrypts both secret-key containers into zeroizing memory, parses public and secret key encodings, then confirms the ML-KEM pair by encapsulating/decapsulating a fresh shared secret and the ML-DSA pair by signing/verifying a validation message. Decrypted private key material is not written to disk.
 
-The prototype has not had an independent security audit and must not be used to protect important data.
+The prototype has not had an independent security audit and must not be used to protect important data. Public/private correspondence checks are functional consistency checks, not a substitute for cryptographic review.
 
 ## Roadmap
 
 - [x] CLI scaffold and ML-KEM-1024 / ML-DSA-65 key generation
 - [x] Passphrase-encrypted secret-key storage
-- [x] Encrypted key loading and encoding validation
-- [ ] Verify public/private key correspondence and implement the `.qsa` file workflow
+- [x] Encrypted key loading, encoding validation, and pair correspondence checks
+- [ ] Design, implement, and independently review the `.qsa` file workflow
 - [ ] Hardware QKD integration (future work; not currently implemented)

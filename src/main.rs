@@ -121,16 +121,53 @@ fn check_keys(key_dir: &Path) -> Result<(), Box<dyn Error>> {
     let kem_public = fs::read(key_dir.join("mlkem1024-public.bin"))?;
     let sign_public = fs::read(key_dir.join("mldsa65-public.bin"))?;
 
-    mlkem1024::PublicKey::from_bytes(&kem_public)
+    validate_key_pairs(&kem_public, &kem_secret, &sign_public, &sign_secret)?;
+    println!("Key files decrypted, parsed, and public/private pairs correspond.");
+    Ok(())
+}
+
+fn validate_key_pairs(
+    kem_public_bytes: &[u8],
+    kem_secret_bytes: &[u8],
+    sign_public_bytes: &[u8],
+    sign_secret_bytes: &[u8],
+) -> Result<(), Box<dyn Error>> {
+    let kem_public = mlkem1024::PublicKey::from_bytes(kem_public_bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-KEM-1024 public key"))?;
-    mlkem1024::SecretKey::from_bytes(&kem_secret)
+    let kem_secret = mlkem1024::SecretKey::from_bytes(kem_secret_bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-KEM-1024 secret key"))?;
-    mldsa65::PublicKey::from_bytes(&sign_public)
+    let sign_public = mldsa65::PublicKey::from_bytes(sign_public_bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-DSA-65 public key"))?;
-    mldsa65::SecretKey::from_bytes(&sign_secret)
+    let sign_secret = mldsa65::SecretKey::from_bytes(sign_secret_bytes)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-DSA-65 secret key"))?;
 
-    println!("Key files decrypted and have valid ML-KEM-1024 / ML-DSA-65 encodings.");
+    // Confirm the KEM pair by encapsulating to the public key and checking that
+    // the secret key decapsulates to the same shared secret.
+    let (encapsulated_shared_secret, ciphertext) = mlkem1024::encapsulate(&kem_public);
+    let decapsulated_shared_secret = mlkem1024::decapsulate(&ciphertext, &kem_secret);
+    if pqcrypto_traits::kem::SharedSecret::as_bytes(&encapsulated_shared_secret)
+        != pqcrypto_traits::kem::SharedSecret::as_bytes(&decapsulated_shared_secret)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ML-KEM-1024 public and secret keys do not correspond",
+        )
+        .into());
+    }
+
+    // Confirm the signature pair by signing a domain-separated validation
+    // message and verifying it against the stored public key.
+    const VALIDATION_MESSAGE: &[u8] = b"QSA key-pair validation v1";
+    let signature = mldsa65::sign_detached(VALIDATION_MESSAGE, &sign_secret);
+    mldsa65::verify_detached_signature(&signature, VALIDATION_MESSAGE, &sign_public).map_err(
+        |_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ML-DSA-65 public and secret keys do not correspond",
+            )
+        },
+    )?;
+
     Ok(())
 }
 
@@ -148,7 +185,7 @@ fn prompt_new_password() -> Result<Zeroizing<String>, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::key_store;
+    use super::{key_store, validate_key_pairs};
     use pqcrypto_mldsa::mldsa65;
     use pqcrypto_mlkem::mlkem1024;
     use pqcrypto_traits::kem::{PublicKey as KemPublicKey, SecretKey as KemSecretKey};
@@ -157,15 +194,13 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn generated_key_material_can_be_loaded_and_parsed() {
+    fn matching_generated_key_pairs_validate_after_loading() {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("qsa-key-validation-{}-{nonce}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let password = b"valid-test-passphrase";
         let (kem_public, kem_secret) = mlkem1024::keypair();
         let (sign_public, sign_secret) = mldsa65::keypair();
-        fs::write(dir.join("mlkem1024-public.bin"), KemPublicKey::as_bytes(&kem_public)).unwrap();
-        fs::write(dir.join("mldsa65-public.bin"), SignPublicKey::as_bytes(&sign_public)).unwrap();
         let encrypted_kem = key_store::encrypt_secret(KemSecretKey::as_bytes(&kem_secret), password).unwrap();
         let encrypted_sign = key_store::encrypt_secret(SignSecretKey::as_bytes(&sign_secret), password).unwrap();
         fs::write(dir.join("mlkem1024-secret.enc"), encrypted_kem).unwrap();
@@ -173,8 +208,36 @@ mod tests {
 
         let loaded_kem = key_store::load_secret(&dir.join("mlkem1024-secret.enc"), password).unwrap();
         let loaded_sign = key_store::load_secret(&dir.join("mldsa65-secret.enc"), password).unwrap();
-        mlkem1024::SecretKey::from_bytes(&loaded_kem).unwrap();
-        mldsa65::SecretKey::from_bytes(&loaded_sign).unwrap();
+        assert!(validate_key_pairs(
+            KemPublicKey::as_bytes(&kem_public),
+            &loaded_kem,
+            SignPublicKey::as_bytes(&sign_public),
+            &loaded_sign,
+        )
+        .is_ok());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_mismatched_public_and_secret_keys() {
+        let (kem_public_a, kem_secret_a) = mlkem1024::keypair();
+        let (kem_public_b, _kem_secret_b) = mlkem1024::keypair();
+        let (sign_public_a, sign_secret_a) = mldsa65::keypair();
+        let (sign_public_b, _sign_secret_b) = mldsa65::keypair();
+
+        assert!(validate_key_pairs(
+            KemPublicKey::as_bytes(&kem_public_b),
+            KemSecretKey::as_bytes(&kem_secret_a),
+            SignPublicKey::as_bytes(&sign_public_a),
+            SignSecretKey::as_bytes(&sign_secret_a),
+        )
+        .is_err());
+        assert!(validate_key_pairs(
+            KemPublicKey::as_bytes(&kem_public_a),
+            KemSecretKey::as_bytes(&kem_secret_a),
+            SignPublicKey::as_bytes(&sign_public_b),
+            SignSecretKey::as_bytes(&sign_secret_a),
+        )
+        .is_err());
     }
 }
