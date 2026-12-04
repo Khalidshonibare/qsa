@@ -1,48 +1,64 @@
-#![allow(unused_imports)]
-#![allow(unused_variables)]
-#![allow(dead_code)]
-
 use clap::{Parser, Subcommand};
-use zeroize::Zeroize;
-use chacha20poly1305::{ChaCha20Poly1305, Key};
-use chacha20poly1305::aead::KeyInit;
-use argon2::{Argon2, PasswordHasher};
+use std::path::PathBuf;
 
-#[derive(Parser, Debug)]
-#[command(name = "qsa", version = "0.1.0", about = "Quantum State Algorithm Suite")]
+#[derive(Debug, Parser)]
+#[command(
+    name = "qsa",
+    version,
+    about = "QSA file-encryption prototype"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Debug, Subcommand)]
 enum Commands {
-    Keygen,
+    /// Generate recipient keys (not implemented yet)
+    Keygen {
+        #[arg(long, default_value = "qsa-keys")]
+        out_dir: PathBuf,
+    },
+
+    /// Encrypt a file for a recipient (not implemented yet)
+    Lock {
+        input: PathBuf,
+
+        #[arg(long)]
+        recipient_public_key: PathBuf,
+
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Decrypt a QSA file (not implemented yet)
+    Unlock {
+        input: PathBuf,
+
+        #[arg(long)]
+        private_key: PathBuf,
+
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 fn main() {
-    let args = Cli::parse();
-    
-    match args.command {
-        Commands::Keygen => {
-            println!("Initializing QSA Post-Quantum Key Generation...");
+    let cli = Cli::parse();
 
-            let mut secret_entropy = [0u8; 32];
-            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut secret_entropy);
-            let _hash = blake3::hash(&secret_entropy);
-
-            let (_kem_pk, _kem_sk) = pqcrypto_mlkem::mlkem768::keygen();
-            let (_dsa_pk, _dsa_sk) = pqcrypto_mldsa::mldsa65::keygen();
-
-            let key = Key::from_slice(&[0u8; 32]);
-            let _cipher = ChaCha20Poly1305::new(key);
-            let _serialized = bincode::serialize(&String::from("QSA")).unwrap();
-            let _argon = Argon2::default();
-
-            secret_entropy.zeroize();
-            println!("QSA Build successful!");
-        }
+    match cli.command {
+        Commands::Keygen { .. } => not_implemented("keygen"),
+        Commands::Lock { .. } => not_implemented("lock"),
+        Commands::Unlock { .. } => not_implemented("unlock"),
     }
+}
+
+fn not_implemented(command: &str) {
+    eprintln!(
+        "The '{command}' command is not implemented yet. \
+         No keys or files were created or changed."
+    );
+    std::process::exit(2);
 }
 
 
