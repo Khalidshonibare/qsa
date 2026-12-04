@@ -30,4 +30,10 @@ qsa unlock INPUT.qsa \
 
 QSAF v2 encoding is fixed: 4-byte `QSAF` magic, version byte `2`, 1568-byte ML-KEM-1024 ciphertext, 12-byte AEAD nonce, AEAD ciphertext and 16-byte tag, then a 3309-byte ML-DSA-65 detached signature. Signature input is the domain string `QSAF v2 sender signature\0` followed by every preceding encoded byte. The full fixed header is AEAD associated data. Unknown versions, including unsigned QSAF v1, are rejected; there is no silent downgrade. Sender public keys are not embedded or trusted automatically: distribute/authenticate them out of band. Signature verification proves possession of the supplied signing key, not the real-world identity of its holder.
 
-The format is not independently reviewed. QSAF v2 offers recipient confidentiality, tamper detection, and sender-key authentication only when the trusted public key is obtained securely. It does not provide streaming, forward secrecy beyond the KEM's design, metadata hiding, or proof of human identity. The planned BB84/quantum-channel component is not implemented.
+## Experimental BLAKE3 key-fusion primitive
+
+`src/key_fusion.rs` provides `fuse_keys(layer1_secret, layer2_secret)`, which uses BLAKE3 context-keyed derivation (`qsa key fusion v1`) and length-delimited, labeled inputs to produce a 32-byte zeroizing output. It rejects empty inputs and binds their order and boundaries. Callers are responsible for supplying secret material with appropriate entropy.
+
+**This primitive is not currently used by QSAF or the CLI.** The quantum/L1 key source is not implemented, so integrating fusion into file encryption would require inventing a missing source or pretending one exists. The existing QSAF path continues to use the ML-KEM shared secret directly with ChaCha20-Poly1305. The fusion helper is an experimental building block, not a claim of quantum security or a reviewed key-combining construction.
+
+The format is not independently reviewed. QSAF v2 offers recipient confidentiality, tamper detection, and sender-key authentication only when the trusted public key is obtained securely. It does not provide streaming, metadata hiding, or proof of human identity. The planned BB84/quantum-channel component is not implemented.

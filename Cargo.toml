@@ -1,17 +1,1 @@
-[package]
-name = "qsa"
-version = "0.1.0"
-edition = "2021"
-license = "Apache-2.0"
-
-[dependencies]
-pqcrypto-mlkem = "0.1.0"
-pqcrypto-mldsa = "0.1.2"
-pqcrypto-traits = "0.3"
-chacha20poly1305 = "0.10"
-crypto-common = "0.1"
-rand = "0.8"
-argon2 = "0.5"
-rpassword = "7"
-zeroize = { version = "1.7", features = ["derive"] }
-clap = { version = "4.0", features = ["derive"] }
+blake3 = "1"
