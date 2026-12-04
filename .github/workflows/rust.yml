@@ -1,0 +1,19 @@
+name: QSA Rust Build & Test
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+    - name: Build QSA Engine
+      run: cargo build --verbose
+    - name: Run QSA Engine
+      run: cargo run --release
