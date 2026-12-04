@@ -1,35 +1,23 @@
 # QSA: Quantum-State & Algorithmic Hybrid Cryptography
 
-**A cryptographic prototype in Rust; not an audited security product.**
+**A cryptographic prototype in Rust; not an audited security product. Do not use it to protect important data.**
 
-## Overview
-
-QSA currently generates post-quantum ML-KEM-1024 and ML-DSA-65 key pairs. The planned BB84/quantum-channel component is not implemented, and `lock`/`unlock` remain placeholders.
-
-## Generate keys
+## Generate and validate keys
 
 ```text
 qsa keygen [--out-dir qsa-keys]
-```
-
-The command asks for a passphrase without echoing it and asks you to confirm it. Use a unique, strong passphrase of at least 12 bytes. QSA does not provide password recovery. A newly created directory contains `mlkem1024-public.bin`, `mlkem1024-secret.enc`, `mldsa65-public.bin`, and `mldsa65-secret.enc`.
-
-Secret-key containers use a versioned QSAK format with Argon2id and ChaCha20-Poly1305. The encrypted files need secure backups; do not share or commit them or your passphrase. On Unix-like systems QSA requests mode `0700` for the key directory and `0600` for encrypted secret files.
-
-## Validate/load keys
-
-```text
 qsa key-check [--key-dir qsa-keys]
 ```
 
-`key-check` asks for the passphrase without echo, decrypts both secret-key containers into zeroizing memory, parses public and secret key encodings, then confirms the ML-KEM pair by encapsulating/decapsulating a fresh shared secret and the ML-DSA pair by signing/verifying a validation message. Decrypted private key material is not written to disk.
+Key generation creates ML-KEM-1024 and ML-DSA-65 key pairs. Secret-key files are encrypted with a passphrase using Argon2id and ChaCha20-Poly1305. `key-check` decrypts and parses the key material and verifies public/private correspondence. Use a unique, strong passphrase of at least 12 bytes. QSA cannot recover it. On Unix-like systems QSA requests mode `0700` for the key directory and `0600` for encrypted secret files.
 
-The prototype has not had an independent security audit and must not be used to protect important data. Public/private correspondence checks are functional consistency checks, not a substitute for cryptographic review.
+## Encrypt and decrypt files
 
-## Roadmap
+```text
+qsa lock INPUT --recipient-public-key qsa-keys/mlkem1024-public.bin [--output OUTPUT]
+qsa unlock INPUT.qsa --private-key qsa-keys/mlkem1024-secret.enc [--output OUTPUT]
+```
 
-- [x] CLI scaffold and ML-KEM-1024 / ML-DSA-65 key generation
-- [x] Passphrase-encrypted secret-key storage
-- [x] Encrypted key loading, encoding validation, and pair correspondence checks
-- [ ] Design, implement, and independently review the `.qsa` file workflow
-- [ ] Hardware QKD integration (future work; not currently implemented)
+`lock` uses ML-KEM-1024 to derive a shared secret and ChaCha20-Poly1305 to encrypt and authenticate the file. `unlock` prompts for the storage passphrase, decrypts the recipient's encrypted ML-KEM secret key, and authenticates the container before writing plaintext. Outputs are created exclusively, so an existing output is never overwritten; decrypted output requests mode `0600` on Unix. By default, `lock` appends `.qsa` to the input name and `unlock` appends `.unlocked` to the encrypted file name.
+
+QSAF v1 is a prototype format and has not been independently reviewed. It provides recipient confidentiality and tamper detection, but no sender authentication; anyone with the recipient's public key can create a valid encrypted file. The ML-DSA key is not currently used by `lock`/`unlock`. The planned BB84/quantum-channel component is not implemented.

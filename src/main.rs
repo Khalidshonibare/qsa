@@ -1,3 +1,4 @@
+mod file_crypto;
 mod key_store;
 
 use clap::{Parser, Subcommand};
@@ -33,17 +34,19 @@ enum Commands {
         #[arg(long, default_value = "qsa-keys")]
         key_dir: PathBuf,
     },
-    /// Encrypt a file for a recipient (not implemented yet)
+    /// Encrypt a file for a recipient
     Lock {
         input: PathBuf,
+        /// Recipient's raw ML-KEM-1024 public-key file
         #[arg(long)]
         recipient_public_key: PathBuf,
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Decrypt a QSA file (not implemented yet)
+    /// Decrypt a QSA file with an encrypted ML-KEM-1024 secret-key file
     Unlock {
         input: PathBuf,
+        /// Encrypted ML-KEM-1024 secret-key file (from `qsa keygen`)
         #[arg(long)]
         private_key: PathBuf,
         #[arg(short, long)]
@@ -56,8 +59,12 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Commands::Keygen { out_dir } => generate_keys(&out_dir),
         Commands::KeyCheck { key_dir } => check_keys(&key_dir),
-        Commands::Lock { .. } => Err("The 'lock' command is not implemented yet.".into()),
-        Commands::Unlock { .. } => Err("The 'unlock' command is not implemented yet.".into()),
+        Commands::Lock { input, recipient_public_key, output } => {
+            lock_file(&input, &recipient_public_key, output.as_deref())
+        }
+        Commands::Unlock { input, private_key, output } => {
+            unlock_file(&input, &private_key, output.as_deref())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -91,10 +98,7 @@ fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn check_keys(key_dir: &Path) -> Result<(), Box<dyn Error>> {
-    let password = Zeroizing::new(rpassword::prompt_password("Key-storage passphrase: ")?);
-    if password.as_bytes().len() < 12 {
-        return Err("passphrase must be at least 12 bytes long".into());
-    }
+    let password = prompt_existing_password()?;
     let kem_secret = key_store::load_secret(&key_dir.join("mlkem1024-secret.enc"), password.as_bytes())?;
     let sign_secret = key_store::load_secret(&key_dir.join("mldsa65-secret.enc"), password.as_bytes())?;
     let kem_public = fs::read(key_dir.join("mlkem1024-public.bin"))?;
@@ -102,6 +106,33 @@ fn check_keys(key_dir: &Path) -> Result<(), Box<dyn Error>> {
     validate_key_pairs(&kem_public, &kem_secret, &sign_public, &sign_secret)?;
     println!("Key files decrypted, parsed, and public/private pairs correspond.");
     Ok(())
+}
+
+fn lock_file(input: &Path, recipient_public_key: &Path, output: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let plaintext = fs::read(input)?;
+    let public_key = fs::read(recipient_public_key)?;
+    let encrypted = file_crypto::encrypt_file(&plaintext, &public_key)?;
+    let output_path = output.map(Path::to_path_buf).unwrap_or_else(|| append_suffix(input, "qsa"));
+    key_store::write_key(&output_path, &encrypted, false)?;
+    println!("Encrypted {} to {}", input.display(), output_path.display());
+    Ok(())
+}
+
+fn unlock_file(input: &Path, private_key: &Path, output: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    let password = prompt_existing_password()?;
+    let secret_key = key_store::load_secret(private_key, password.as_bytes())?;
+    let encoded = fs::read(input)?;
+    let plaintext = file_crypto::decrypt_file(&encoded, &secret_key)?;
+    let output_path = output.map(Path::to_path_buf).unwrap_or_else(|| append_suffix(input, "unlocked"));
+    key_store::write_key(&output_path, &plaintext, true)?;
+    println!("Decrypted {} to {}", input.display(), output_path.display());
+    Ok(())
+}
+
+fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{suffix}"));
+    path.parent().unwrap_or_else(|| Path::new(".")).join(name)
 }
 
 fn validate_key_pairs(
@@ -129,10 +160,17 @@ fn validate_key_pairs(
 
     const VALIDATION_MESSAGE: &[u8] = b"QSA key-pair validation v1";
     let signature = mldsa65::detached_sign(VALIDATION_MESSAGE, &sign_secret);
-    mldsa65::verify_detached_signature(&signature, VALIDATION_MESSAGE, &sign_public).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "ML-DSA-65 public and secret keys do not correspond")
-    })?;
+    mldsa65::verify_detached_signature(&signature, VALIDATION_MESSAGE, &sign_public)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "ML-DSA-65 public and secret keys do not correspond"))?;
     Ok(())
+}
+
+fn prompt_existing_password() -> Result<Zeroizing<String>, Box<dyn Error>> {
+    let password = Zeroizing::new(rpassword::prompt_password("Key-storage passphrase: ")?);
+    if password.as_bytes().len() < 12 {
+        return Err("passphrase must be at least 12 bytes long".into());
+    }
+    Ok(password)
 }
 
 fn prompt_new_password() -> Result<Zeroizing<String>, Box<dyn Error>> {
@@ -149,30 +187,22 @@ fn prompt_new_password() -> Result<Zeroizing<String>, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_store, validate_key_pairs};
+    use super::{file_crypto, key_store, validate_key_pairs};
     use pqcrypto_mldsa::mldsa65;
     use pqcrypto_mlkem::mlkem1024;
     use pqcrypto_traits::kem::{PublicKey as KemPublicKey, SecretKey as KemSecretKey};
     use pqcrypto_traits::sign::{PublicKey as SignPublicKey, SecretKey as SignSecretKey};
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn matching_generated_key_pairs_validate_after_loading() {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("qsa-key-validation-{}-{nonce}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
         let password = b"valid-test-passphrase";
         let (kem_public, kem_secret) = mlkem1024::keypair();
         let (sign_public, sign_secret) = mldsa65::keypair();
         let encrypted_kem = key_store::encrypt_secret(KemSecretKey::as_bytes(&kem_secret), password).unwrap();
         let encrypted_sign = key_store::encrypt_secret(SignSecretKey::as_bytes(&sign_secret), password).unwrap();
-        fs::write(dir.join("mlkem1024-secret.enc"), encrypted_kem).unwrap();
-        fs::write(dir.join("mldsa65-secret.enc"), encrypted_sign).unwrap();
-        let loaded_kem = key_store::load_secret(&dir.join("mlkem1024-secret.enc"), password).unwrap();
-        let loaded_sign = key_store::load_secret(&dir.join("mldsa65-secret.enc"), password).unwrap();
+        let loaded_kem = key_store::decrypt_secret(&encrypted_kem, password).unwrap();
+        let loaded_sign = key_store::decrypt_secret(&encrypted_sign, password).unwrap();
         assert!(validate_key_pairs(KemPublicKey::as_bytes(&kem_public), &loaded_kem, SignPublicKey::as_bytes(&sign_public), &loaded_sign).is_ok());
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -183,5 +213,21 @@ mod tests {
         let (sign_public_b, _) = mldsa65::keypair();
         assert!(validate_key_pairs(KemPublicKey::as_bytes(&kem_public_b), KemSecretKey::as_bytes(&kem_secret_a), SignPublicKey::as_bytes(&sign_public_a), SignSecretKey::as_bytes(&sign_secret_a)).is_err());
         assert!(validate_key_pairs(KemPublicKey::as_bytes(&kem_public_a), KemSecretKey::as_bytes(&kem_secret_a), SignPublicKey::as_bytes(&sign_public_b), SignSecretKey::as_bytes(&sign_secret_a)).is_err());
+    }
+
+    #[test]
+    fn qsa_file_round_trip_and_integrity_checks() {
+        use pqcrypto_traits::kem::{PublicKey, SecretKey};
+        let (public_key, secret_key) = mlkem1024::keypair();
+        let plaintext = b"round-trip test payload";
+        let encoded = file_crypto::encrypt_file(plaintext, PublicKey::as_bytes(&public_key)).unwrap();
+        assert_eq!(&*file_crypto::decrypt_file(&encoded, SecretKey::as_bytes(&secret_key)).unwrap(), plaintext);
+        let mut modified = encoded.clone();
+        let last = modified.len() - 1;
+        modified[last] ^= 0x80;
+        assert!(file_crypto::decrypt_file(&modified, SecretKey::as_bytes(&secret_key)).is_err());
+        let (_, other_secret) = mlkem1024::keypair();
+        assert!(file_crypto::decrypt_file(&encoded, SecretKey::as_bytes(&other_secret)).is_err());
+        assert!(file_crypto::decrypt_file(b"not a QSA file", SecretKey::as_bytes(&secret_key)).is_err());
     }
 }
