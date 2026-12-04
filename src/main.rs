@@ -60,7 +60,3 @@ fn not_implemented(command: &str) {
     );
     std::process::exit(2);
 }
-
-
-
-
