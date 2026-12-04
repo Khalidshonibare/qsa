@@ -3,7 +3,8 @@ mod key_store;
 use clap::{Parser, Subcommand};
 use pqcrypto_mldsa::mldsa65;
 use pqcrypto_mlkem::mlkem1024;
-use pqcrypto_traits::{kem, sign};
+use pqcrypto_traits::kem::{PublicKey as KemPublicKey, SecretKey as KemSecretKey};
+use pqcrypto_traits::sign::{PublicKey as SignPublicKey, SecretKey as SignSecretKey};
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -150,7 +151,8 @@ mod tests {
     use super::key_store;
     use pqcrypto_mldsa::mldsa65;
     use pqcrypto_mlkem::mlkem1024;
-    use pqcrypto_traits::{kem, sign};
+    use pqcrypto_traits::kem::{PublicKey as KemPublicKey, SecretKey as KemSecretKey};
+    use pqcrypto_traits::sign::{PublicKey as SignPublicKey, SecretKey as SignSecretKey};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -162,10 +164,10 @@ mod tests {
         let password = b"valid-test-passphrase";
         let (kem_public, kem_secret) = mlkem1024::keypair();
         let (sign_public, sign_secret) = mldsa65::keypair();
-        fs::write(dir.join("mlkem1024-public.bin"), kem::PublicKey::as_bytes(&kem_public)).unwrap();
-        fs::write(dir.join("mldsa65-public.bin"), sign::PublicKey::as_bytes(&sign_public)).unwrap();
-        let encrypted_kem = key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), password).unwrap();
-        let encrypted_sign = key_store::encrypt_secret(sign::SecretKey::as_bytes(&sign_secret), password).unwrap();
+        fs::write(dir.join("mlkem1024-public.bin"), KemPublicKey::as_bytes(&kem_public)).unwrap();
+        fs::write(dir.join("mldsa65-public.bin"), SignPublicKey::as_bytes(&sign_public)).unwrap();
+        let encrypted_kem = key_store::encrypt_secret(KemSecretKey::as_bytes(&kem_secret), password).unwrap();
+        let encrypted_sign = key_store::encrypt_secret(SignSecretKey::as_bytes(&sign_secret), password).unwrap();
         fs::write(dir.join("mlkem1024-secret.enc"), encrypted_kem).unwrap();
         fs::write(dir.join("mldsa65-secret.enc"), encrypted_sign).unwrap();
 
