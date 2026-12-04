@@ -68,13 +68,9 @@ pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, KeyStor
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     Argon2::default().hash_password_into(password, &salt, &mut *key)?;
     let cipher = ChaCha20Poly1305::new_from_slice(&*key)?;
-    let nonce = Nonce::from_slice(&nonce_bytes);
     let ciphertext = cipher.encrypt(
-        nonce,
-        Payload {
-            msg: secret,
-            aad: &header,
-        },
+        Nonce::from_slice(&nonce_bytes),
+        Payload { msg: secret, aad: &header },
     )?;
 
     header.extend_from_slice(&ciphertext);
@@ -86,13 +82,8 @@ pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u
     if password.len() < MIN_PASSWORD_BYTES {
         return Err(KeyStoreError("password is too short".into()));
     }
-    if encoded.len() < HEADER_LEN + 16
-        || &encoded[..4] != MAGIC
-        || encoded[4] != VERSION
-    {
-        return Err(KeyStoreError(
-            "invalid or unsupported encrypted key file".into(),
-        ));
+    if encoded.len() < HEADER_LEN + 16 || &encoded[..4] != MAGIC || encoded[4] != VERSION {
+        return Err(KeyStoreError("invalid or unsupported encrypted key file".into()));
     }
 
     let salt = &encoded[5..5 + SALT_LEN];
@@ -106,12 +97,15 @@ pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u
     let cipher = ChaCha20Poly1305::new_from_slice(&*key)?;
     let plaintext = cipher.decrypt(
         Nonce::from_slice(nonce_bytes),
-        Payload {
-            msg: ciphertext,
-            aad: header,
-        },
+        Payload { msg: ciphertext, aad: header },
     )?;
     Ok(Zeroizing::new(plaintext))
+}
+
+/// Read an encrypted secret-key container and decrypt it into zeroizing memory.
+pub fn load_secret(path: &Path, password: &[u8]) -> Result<Zeroizing<Vec<u8>>, Box<dyn std::error::Error>> {
+    let encoded = fs::read(path)?;
+    Ok(decrypt_secret(&encoded, password)?)
 }
 
 pub fn write_key(path: &Path, contents: &[u8], private: bool) -> std::io::Result<()> {
@@ -151,9 +145,16 @@ fn configure_file_permissions(options: &mut OpenOptions, private: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{decrypt_secret, encrypt_secret};
+    use super::{decrypt_secret, encrypt_secret, load_secret, write_key};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     const TEST_PASSWORD: &[u8] = b"a-long-test-password";
+
+    fn temp_file() -> std::path::PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("qsa-key-load-{}-{nonce}", std::process::id()))
+    }
 
     #[test]
     fn encrypts_and_decrypts_secret() {
@@ -164,10 +165,19 @@ mod tests {
     }
 
     #[test]
+    fn load_secret_reads_and_decrypts_file() {
+        let path = temp_file();
+        let encoded = encrypt_secret(b"private bytes", TEST_PASSWORD).unwrap();
+        write_key(&path, &encoded, true).unwrap();
+        assert_eq!(&*load_secret(&path, TEST_PASSWORD).unwrap(), b"private bytes");
+        assert!(load_secret(&path, b"incorrect-long-password").is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn rejects_wrong_password_and_tampering() {
         let encrypted = encrypt_secret(b"secret", TEST_PASSWORD).unwrap();
         assert!(decrypt_secret(&encrypted, b"a-different-password").is_err());
-
         let mut tampered = encrypted;
         let last = tampered.len() - 1;
         tampered[last] ^= 1;

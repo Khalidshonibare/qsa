@@ -6,7 +6,7 @@ use pqcrypto_mlkem::mlkem1024;
 use pqcrypto_traits::{kem, sign};
 use std::error::Error;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use zeroize::Zeroizing;
@@ -25,6 +25,13 @@ enum Commands {
         /// New directory for the generated keys (must not already exist)
         #[arg(long, default_value = "qsa-keys")]
         out_dir: PathBuf,
+    },
+
+    /// Decrypt and validate the keys in a key directory
+    KeyCheck {
+        /// Directory created by `qsa keygen`
+        #[arg(long, default_value = "qsa-keys")]
+        key_dir: PathBuf,
     },
 
     /// Encrypt a file for a recipient (not implemented yet)
@@ -50,6 +57,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Commands::Keygen { out_dir } => generate_keys(&out_dir),
+        Commands::KeyCheck { key_dir } => check_keys(&key_dir),
         Commands::Lock { .. } => Err("The 'lock' command is not implemented yet.".into()),
         Commands::Unlock { .. } => Err("The 'unlock' command is not implemented yet.".into()),
     };
@@ -70,7 +78,6 @@ fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
 
     let (kem_public, kem_secret) = mlkem1024::keypair();
     let (sign_public, sign_secret) = mldsa65::keypair();
-
     let encrypted_kem_secret =
         key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), password.as_bytes())?;
     let encrypted_sign_secret =
@@ -102,26 +109,70 @@ fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn check_keys(key_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let password = Zeroizing::new(rpassword::prompt_password("Key-storage passphrase: ")?);
+    if password.as_bytes().len() < 12 {
+        return Err("passphrase must be at least 12 bytes long".into());
+    }
+
+    let kem_secret = key_store::load_secret(&key_dir.join("mlkem1024-secret.enc"), password.as_bytes())?;
+    let sign_secret = key_store::load_secret(&key_dir.join("mldsa65-secret.enc"), password.as_bytes())?;
+    let kem_public = fs::read(key_dir.join("mlkem1024-public.bin"))?;
+    let sign_public = fs::read(key_dir.join("mldsa65-public.bin"))?;
+
+    mlkem1024::PublicKey::from_bytes(&kem_public)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-KEM-1024 public key"))?;
+    mlkem1024::SecretKey::from_bytes(&kem_secret)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-KEM-1024 secret key"))?;
+    mldsa65::PublicKey::from_bytes(&sign_public)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-DSA-65 public key"))?;
+    mldsa65::SecretKey::from_bytes(&sign_secret)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid ML-DSA-65 secret key"))?;
+
+    println!("Key files decrypted and have valid ML-KEM-1024 / ML-DSA-65 encodings.");
+    Ok(())
+}
+
 fn prompt_new_password() -> Result<Zeroizing<String>, Box<dyn Error>> {
     let password = Zeroizing::new(rpassword::prompt_password("Create a key-storage passphrase: ")?);
     if password.as_bytes().len() < 12 {
         return Err("passphrase must be at least 12 bytes long".into());
     }
-
     let confirmation = Zeroizing::new(rpassword::prompt_password("Confirm passphrase: ")?);
     if *password != *confirmation {
         return Err("passphrases do not match".into());
     }
-    io::stdout().flush()?;
     Ok(password)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_new_password;
+    use super::key_store;
+    use pqcrypto_mldsa::mldsa65;
+    use pqcrypto_mlkem::mlkem1024;
+    use pqcrypto_traits::{kem, sign};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn password_prompt_is_not_run_in_automated_tests() {
-        let _prompt_function = prompt_new_password;
+    fn generated_key_material_can_be_loaded_and_parsed() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("qsa-key-validation-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let password = b"valid-test-passphrase";
+        let (kem_public, kem_secret) = mlkem1024::keypair();
+        let (sign_public, sign_secret) = mldsa65::keypair();
+        fs::write(dir.join("mlkem1024-public.bin"), kem::PublicKey::as_bytes(&kem_public)).unwrap();
+        fs::write(dir.join("mldsa65-public.bin"), sign::PublicKey::as_bytes(&sign_public)).unwrap();
+        let encrypted_kem = key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), password).unwrap();
+        let encrypted_sign = key_store::encrypt_secret(sign::SecretKey::as_bytes(&sign_secret), password).unwrap();
+        fs::write(dir.join("mlkem1024-secret.enc"), encrypted_kem).unwrap();
+        fs::write(dir.join("mldsa65-secret.enc"), encrypted_sign).unwrap();
+
+        let loaded_kem = key_store::load_secret(&dir.join("mlkem1024-secret.enc"), password).unwrap();
+        let loaded_sign = key_store::load_secret(&dir.join("mldsa65-secret.enc"), password).unwrap();
+        mlkem1024::SecretKey::from_bytes(&loaded_kem).unwrap();
+        mldsa65::SecretKey::from_bytes(&loaded_sign).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }
