@@ -80,13 +80,13 @@ fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
     let (kem_public, kem_secret) = mlkem1024::keypair();
     let (sign_public, sign_secret) = mldsa65::keypair();
     let encrypted_kem_secret =
-        key_store::encrypt_secret(kem::SecretKey::as_bytes(&kem_secret), password.as_bytes())?;
+        key_store::encrypt_secret(KemSecretKey::as_bytes(&kem_secret), password.as_bytes())?;
     let encrypted_sign_secret =
-        key_store::encrypt_secret(sign::SecretKey::as_bytes(&sign_secret), password.as_bytes())?;
+        key_store::encrypt_secret(SignSecretKey::as_bytes(&sign_secret), password.as_bytes())?;
 
     key_store::write_key(
         &out_dir.join("mlkem1024-public.bin"),
-        kem::PublicKey::as_bytes(&kem_public),
+        KemPublicKey::as_bytes(&kem_public),
         false,
     )?;
     key_store::write_key(
@@ -96,7 +96,7 @@ fn generate_keys(out_dir: &Path) -> Result<(), Box<dyn Error>> {
     )?;
     key_store::write_key(
         &out_dir.join("mldsa65-public.bin"),
-        sign::PublicKey::as_bytes(&sign_public),
+        SignPublicKey::as_bytes(&sign_public),
         false,
     )?;
     key_store::write_key(
