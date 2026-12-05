@@ -39,3 +39,5 @@ The command verifies an ML-DSA-65 detached signature over the exact manifest byt
 `src/key_fusion.rs` provides `fuse_keys(layer1_secret, layer2_secret)`, which uses BLAKE3 context-keyed derivation (`qsa key fusion v1`) and length-delimited, labeled inputs to produce a 32-byte zeroizing result. It is not currently used by QSAF or the CLI; no quantum/L1 key source is implemented.
 
 QSAF v2 provides recipient confidentiality, tamper detection, and sender-key authentication only when the trusted public key is obtained securely. It does not provide forward secrecy, metadata confidentiality, key revocation, or a full update mechanism. The format and implementation have not been independently reviewed.
+
+“Created by Khalidshonibare 
