@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to package (for example v0.1.0)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -18,10 +24,10 @@ jobs:
           - os: ubuntu-latest
             asset: qsa-linux-x86_64
             binary: qsa
-          - os: macos-13
+          - os: macos-15-intel
             asset: qsa-macos-x86_64
             binary: qsa
-          - os: macos-14
+          - os: macos-15
             asset: qsa-macos-aarch64
             binary: qsa
           - os: windows-latest
@@ -31,10 +37,12 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Build release binary
-        run: cargo build --locked --release
+        run: cargo build --release
       - name: Package Unix binary
         if: runner.os != 'Windows'
         shell: bash
@@ -67,13 +75,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - name: Download platform packages
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Create GitHub Release and attach packages
+      - name: Create or update GitHub Release with packages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "QSA $GITHUB_REF_NAME" --generate-notes
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "QSA $RELEASE_TAG" --generate-notes
+          fi
