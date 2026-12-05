@@ -1,0 +1,79 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: qsa-linux-x86_64
+            binary: qsa
+          - os: macos-13
+            asset: qsa-macos-x86_64
+            binary: qsa
+          - os: macos-14
+            asset: qsa-macos-aarch64
+            binary: qsa
+          - os: windows-latest
+            asset: qsa-windows-x86_64
+            binary: qsa.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --locked --release
+      - name: Package Unix binary
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p package
+          cp "target/release/${{ matrix.binary }}" "package/${{ matrix.asset }}"
+          cp README.md LICENSE package/
+          tar -czf "${{ matrix.asset }}.tar.gz" -C package .
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item "target/release/${{ matrix.binary }}" "package/${{ matrix.binary }}"
+          Copy-Item README.md, LICENSE package/
+          Compress-Archive -Path package/* -DestinationPath "${{ matrix.asset }}.zip"
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            *.tar.gz
+            *.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub Release and attach packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "QSA $GITHUB_REF_NAME" --generate-notes
