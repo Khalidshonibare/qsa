@@ -15,26 +15,25 @@ const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 const HEADER_LEN: usize = 4 + 1 + SALT_LEN + NONCE_LEN;
 const MIN_PASSWORD_BYTES: usize = 12;
-// Pinned Argon2id v=19 settings for reproducible key-container derivation.
 const ARGON2_MEMORY_KIB: u32 = 19 * 1024;
 const ARGON2_ITERATIONS: u32 = 2;
 const ARGON2_LANES: u32 = 1;
 
 #[derive(Debug)]
-pub struct KeyStoreError(String);
+pub struct KeyStoreError(&'static str);
 
 impl std::fmt::Display for KeyStoreError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { formatter.write_str(&self.0) }
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { formatter.write_str(self.0) }
 }
 impl std::error::Error for KeyStoreError {}
 impl From<argon2::Error> for KeyStoreError {
-    fn from(error: argon2::Error) -> Self { Self(format!("Argon2 key derivation failed: {error}")) }
+    fn from(_: argon2::Error) -> Self { Self("key derivation failed") }
 }
 impl From<chacha20poly1305::Error> for KeyStoreError {
-    fn from(error: chacha20poly1305::Error) -> Self { Self(format!("ChaCha20-Poly1305 operation failed: {error}")) }
+    fn from(_: chacha20poly1305::Error) -> Self { Self("encrypted key operation failed") }
 }
 impl From<crypto_common::InvalidLength> for KeyStoreError {
-    fn from(error: crypto_common::InvalidLength) -> Self { Self(format!("invalid key length: {error}")) }
+    fn from(_: crypto_common::InvalidLength) -> Self { Self("invalid cryptographic key length") }
 }
 
 fn derive_key(password: &[u8], salt: &[u8], key: &mut [u8; KEY_LEN]) -> Result<(), KeyStoreError> {
@@ -44,9 +43,9 @@ fn derive_key(password: &[u8], salt: &[u8], key: &mut [u8; KEY_LEN]) -> Result<(
 }
 
 /// QSAK v1 format: magic | version | 16-byte salt | 12-byte nonce | encrypted key + tag.
-/// KDF parameters are Argon2id v=19, m=19456 KiB, t=2, p=1, output=32 bytes.
+/// Argon2id v=19 parameters: m=19456 KiB, t=2, p=1, output=32 bytes.
 pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, KeyStoreError> {
-    if password.len() < MIN_PASSWORD_BYTES { return Err(KeyStoreError(format!("password must be at least {MIN_PASSWORD_BYTES} bytes long"))); }
+    if password.len() < MIN_PASSWORD_BYTES { return Err(KeyStoreError("password is too short")); }
     let mut salt = [0u8; SALT_LEN];
     let mut nonce_bytes = [0u8; NONCE_LEN];
     OsRng.fill_bytes(&mut salt);
@@ -65,9 +64,9 @@ pub fn encrypt_secret(secret: &[u8], password: &[u8]) -> Result<Vec<u8>, KeyStor
 }
 
 pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyStoreError> {
-    if password.len() < MIN_PASSWORD_BYTES { return Err(KeyStoreError("password is too short".into())); }
-    if encoded.len() < HEADER_LEN + 16 || &encoded[..4] != MAGIC || encoded[4] != VERSION {
-        return Err(KeyStoreError("invalid or unsupported encrypted key file".into()));
+    if password.len() < MIN_PASSWORD_BYTES { return Err(KeyStoreError("password is too short")); }
+    if encoded.len() < HEADER_LEN + 16 || encoded.len() > crate::safe_io::MAX_KEY_FILE_BYTES || &encoded[..4] != MAGIC || encoded[4] != VERSION {
+        return Err(KeyStoreError("invalid or unsupported encrypted key file"));
     }
     let salt = &encoded[5..5 + SALT_LEN];
     let nonce_start = 5 + SALT_LEN;
@@ -81,8 +80,25 @@ pub fn decrypt_secret(encoded: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u
     Ok(Zeroizing::new(plaintext))
 }
 
+/// Require key containers to be regular files and, on Unix, inaccessible to
+/// group/other users before decrypting them.
+pub fn check_private_file_permissions(path: &Path) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "private key must be a regular, non-symlink file"));
+    }
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "private key permissions are too broad"));
+        }
+    }
+    Ok(())
+}
+
 pub fn load_secret(path: &Path, password: &[u8]) -> Result<Zeroizing<Vec<u8>>, Box<dyn std::error::Error>> {
-    let encoded = fs::read(path)?;
+    check_private_file_permissions(path)?;
+    let encoded = crate::safe_io::read_bounded(path, crate::safe_io::MAX_KEY_FILE_BYTES)?;
     Ok(decrypt_secret(&encoded, password)?)
 }
 
@@ -93,6 +109,16 @@ pub fn write_key(path: &Path, contents: &[u8], private: bool) -> std::io::Result
     let mut file: File = options.open(path)?;
     file.write_all(contents)?;
     file.sync_all()
+}
+
+pub fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)] {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)?;
+    set_private_directory_permissions(path)
 }
 
 pub fn set_private_directory_permissions(path: &Path) -> std::io::Result<()> {
