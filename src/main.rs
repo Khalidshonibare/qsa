@@ -1,4 +1,5 @@
 mod file_crypto;
+#[allow(dead_code)]
 mod key_fusion;
 mod key_store;
 mod safe_io;
@@ -10,7 +11,6 @@ use pqcrypto_mlkem::mlkem1024;
 use pqcrypto_traits::kem::{PublicKey as KemPublicKey, SecretKey as KemSecretKey};
 use pqcrypto_traits::sign::{PublicKey as SignPublicKey, SecretKey as SignSecretKey};
 use std::error::Error;
-use std::fs;
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

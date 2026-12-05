@@ -36,7 +36,7 @@ pub fn verify_signed_manifest(
 mod tests {
     use super::{verify_signed_manifest, MLDSA65_SIGNATURE_LEN, SIGNING_DOMAIN};
     use pqcrypto_mldsa::mldsa65;
-    use pqcrypto_traits::sign::{PublicKey, SecretKey};
+    use pqcrypto_traits::sign::{DetachedSignature, PublicKey};
 
     #[test]
     fn signed_manifest_is_verified_and_tampering_is_rejected() {
@@ -45,7 +45,7 @@ mod tests {
         let mut message = Vec::from(SIGNING_DOMAIN);
         message.extend_from_slice(manifest);
         let signature = mldsa65::detached_sign(&message, &secret);
-        let signature_bytes = mldsa65::DetachedSignature::as_bytes(&signature);
+        let signature_bytes = DetachedSignature::as_bytes(&signature);
         assert_eq!(signature_bytes.len(), MLDSA65_SIGNATURE_LEN);
         assert!(verify_signed_manifest(manifest, signature_bytes, PublicKey::as_bytes(&public)).is_ok());
 
@@ -53,9 +53,9 @@ mod tests {
         tampered[0] ^= 1;
         assert!(verify_signed_manifest(&tampered, signature_bytes, PublicKey::as_bytes(&public)).is_err());
 
-        let (_, other_secret) = mldsa65::keypair();
+        let (other_public, other_secret) = mldsa65::keypair();
         let other_signature = mldsa65::detached_sign(&message, &other_secret);
-        assert!(verify_signed_manifest(manifest, mldsa65::DetachedSignature::as_bytes(&other_signature), PublicKey::as_bytes(&public)).is_err());
-        let _ = SecretKey::as_bytes(&secret);
+        assert!(verify_signed_manifest(manifest, DetachedSignature::as_bytes(&other_signature), PublicKey::as_bytes(&public)).is_err());
+        assert!(verify_signed_manifest(manifest, DetachedSignature::as_bytes(&other_signature), PublicKey::as_bytes(&other_public)).is_ok());
     }
 }
